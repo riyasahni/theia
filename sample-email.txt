@@ -1,0 +1,267 @@
+From: sara.mendez@finvue.com
+To: support@amazonaws.com
+Date: March 4, 2024 9:12 AM
+Subject: URGENT: EC2 instance unreachable after recent restart
+
+Hi AWS Support,
+
+Our primary analytics EC2 instance (i-0f9a23bd14b8c12f7 in us-east-1a) became unreachable right after we restarted it to apply a security patch. We’re unable to SSH or connect via SSM. We’ve already verified that our security groups allow port 22 from our office IP.
+
+Can someone please help? This machine runs our nightly ETL jobs and being down is blocking our pipeline.
+
+Thanks,
+Sara
+DevOps Engineer, FinVue Analytics
+
+---
+From: noreply-case@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 9:12 AM
+Subject: Case 12482944 opened: “EC2 instance unreachable after recent restart”
+
+Your support case has been opened. An engineer will contact you shortly.
+
+---
+
+From: michael.choi@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 9:47 AM
+Subject: Re: Case 12482944 – EC2 instance unreachable after recent restart
+
+Hi Sara,
+
+Thanks for reaching out. I’m Michael from AWS Support and I’ll be assisting you.
+
+A few quick checks:
+	1.	Could you confirm whether the instance shows as “running” or “initializing” in the console?
+	2.	Are you able to connect using EC2 Instance Connect?
+	3.	Was there anything unusual in the system logs before the restart?
+
+If possible, please also share the output of aws ec2 get-console-output --instance-id i-0f9a23bd14b8c12f7.
+
+Best,
+Michael
+AWS Cloud Support Engineer
+
+---
+
+From: sara.mendez@finvue.com
+To: michael.choi@amazonaws.com
+Date: March 4, 2024 10:08 AM
+Subject: Re: Case 12482944 – EC2 instance unreachable after recent restart
+
+Hi Michael,
+
+Here’s what I’ve got:
+	1.	The instance shows as running, but Status Check #2 (Instance Reachability) keeps failing.
+	2.	EC2 Instance Connect fails with: “EC2InstanceNotReady: not available for this instance.”
+	3.	Before restart, the only alerts were high CPU usage from a long-running Spark job. No disk or network warnings.
+
+I’ve attached the console output. The last few lines mention:
+EXT4-fs error (device xvda1): ext4_lookup: aborted journaling
+systemd[1]: Failed to start Login Service
+
+Not sure if our filesystem is corrupted.
+
+Thanks,
+Sara
+
+---
+
+From: michael.choi@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 10:23 AM
+Subject: Re: Case 12482944 – escalating internally
+
+Hi Sara,
+
+Thanks for the details. The filesystem errors you’re seeing may indicate corruption on the root volume. I’m escalating the case to our EC2 Storage team for deeper analysis. You’ll hear shortly from one of my colleagues.
+
+Regards,
+Michael
+
+---
+
+From: anika.r@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 10:41 AM
+Subject: Re: Case 12482944 – EC2 Storage Team follow-up
+
+Hi Sara,
+I’m Anika from the EC2 Storage team; I’ll be taking over from here.
+
+Based on the console logs you shared, it’s very likely that the root EBS volume experienced a journaling failure during the restart. This can happen if the system was under heavy IO when the shutdown occurred.
+
+To proceed, can you:
+	1.	Stop the instance (not terminate).
+	2.	Detach the root volume.
+	3.	Attach it to a healthy helper instance as a secondary volume.
+	4.	Run sudo fsck -y /dev/xvdf1 on the attached volume.
+
+Let me know once you’ve tried this.
+
+Best,
+Anika
+Sr. EC2 Storage Engineer
+
+---
+
+From: sara.mendez@finvue.com
+To: anika.r@amazonaws.com
+Date: March 4, 2024 11:25 AM
+Subject: Re: Case 12482944 – EC2 Storage Team follow-up
+
+Hi Anika,
+
+I followed your steps. The fsck output shows multiple pass errors, and it repaired several inodes. It ended with:
+
+***** FILE SYSTEM WAS MODIFIED *****
+
+I reattached the volume to the original instance and started it, but it’s still stuck on Status Check #2.
+
+SSH still fails.
+
+Is there anything else we should try?
+
+Thanks,
+Sara
+
+---
+
+From: anika.r@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 11:42 AM
+Subject: Re: Case 12482944 – continuing investigation
+
+Thanks, Sara.
+
+I’m looping in our EC2 Networking specialist to ensure there isn’t a parallel issue. Sometimes reachability failures persist even after storage repair if there are boot-time networking problems.
+
+Expect a message from them shortly.
+
+Regards,
+Anika
+
+---
+
+From: kevin.liu@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 12:03 PM
+Subject: Re: Case 12482944 – EC2 Networking review
+
+Hi Sara,
+
+Kevin here from EC2 Networking.
+
+I checked your instance’s Nitro logs and found repeated failures of the ENA module (Enhanced Networking) during boot. This can occur when the kernel version becomes out-of-sync with the ENA driver, especially after patching.
+
+Two options:
+	1.	Try disabling ENA temporarily.
+Flags can be edited via the instance metadata service, but since the machine won’t boot cleanly, this may not work.
+	2.	Launch a replacement instance using the repaired volume.
+This is often the fastest recovery.
+
+If you choose option #2, be sure to set:
+	•	ENA support = disabled on first launch
+	•	Kernel version = latest Amazon Linux 2 stable build
+
+Let me know how you want to proceed.
+
+Best,
+Kevin
+EC2 Networking
+
+---
+
+From: sara.mendez@finvue.com
+To: kevin.liu@amazonaws.com
+Date: March 4, 2024 12:32 PM
+Subject: Re: Case 12482944 – next steps
+
+Hi Kevin,
+
+We attempted to boot a new instance using the repaired root volume. Same issue — instance reachability fails after 60 seconds. The system log now ends with:
+
+networking.service: Failed with result 'exit-code'
+Failed to bring up eth0.
+
+This is causing a major outage for our analytics team. Can we get someone to look deeper? We have business-critical pipelines that depend on this box.
+
+Sara
+
+---
+
+From: kevin.liu@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 12:51 PM
+Subject: Re: Case 12482944 – escalating to EC2 Linux Platform
+
+Understood, Sara — escalating to our EC2 Linux Platform team. You should hear from them soon.
+
+Thanks for your patience,
+Kevin
+
+---
+
+From: priya.sadani@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 1:14 PM
+Subject: Re: Case 12482944 – Linux Platform analysis
+
+Hi Sara,
+Priya here from the EC2 Linux Platform group.
+
+I’ve reviewed the logs you provided and reconstructed a boot timeline using your instance metadata and system output.
+
+Key findings:
+	•	Your kernel version is 4.14.322, but the ENA driver installed is 2.10.3, which is not compatible with that kernel revision.
+	•	During your patch cycle, the kernel-devel package was updated, but the ENA driver didn’t rebuild correctly.
+	•	On boot, the OS tries to load the unstable ENA module and crashes networking.
+
+Recommended fix:
+	1.	Attach the root volume to a rescue instance.
+	2.	Chroot into the filesystem.
+	3.	Run:sudo yum remove ena-driver
+sudo yum install kernel-4.14.321
+sudo yum install ena-driver --enablerepo=amzn2extra-ena
+
+	4.	Rebuild the initramfs.
+
+This should restore compatibility and allow the instance to pass reachability checks.
+
+Let me know once you’ve tried the above.
+
+Best regards,
+Priya
+EC2 Linux Platform
+
+---
+
+From: sara.mendez@finvue.com
+To: priya.sadani@amazonaws.com
+Date: March 4, 2024 2:01 PM
+Subject: Re: Case 12482944 – applied fixes
+
+Hi Priya,
+
+That worked!
+
+After reinstalling the correct kernel and rebuilding initramfs, the instance booted normally and SSH is working again. Our ETL pipeline is running.
+
+Thank you and the whole AWS team for sticking with this. This was a nasty one.
+
+Really appreciate the help.
+Sara
+ ---
+
+From: priya.sadani@amazonaws.com
+To: sara.mendez@finvue.com
+Date: March 4, 2024 2:07 PM
+Subject: Re: Case 12482944 – resolution confirmed
+
+Glad to hear everything is back online, Sara.
+
+I’ll close this case for now, but feel free to reopen it if anything else comes up.
+
+Best,
+Priya
